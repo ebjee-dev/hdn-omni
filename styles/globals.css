@@ -1,0 +1,135 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --primary: #FF6B4A;
+    --primary-50: #fff5f2;
+    --primary-100: #ffe8e0;
+    --primary-500: #FF6B4A;
+    --primary-600: #f04e2b;
+    --secondary: #FF8A65;
+    --success: #10b981;
+    --warning: #f59e0b;
+    --error: #ef4444;
+    --background: #F5F6FA;
+    --foreground: #1A1A1A;
+    --sidebar-bg: #1A1A1A;
+    --sidebar-hover: #2D2D2D;
+    --sidebar-active: #3A3A3A;
+    --header-bg: #ffffff;
+    --card-bg: #ffffff;
+    --border: #E8E9F1;
+    --panel-bg: #fafafa;
+    --text-primary: #1A1A1A;
+    --text-secondary: #6b7280;
+    --text-muted: #9ca3af;
+  }
+
+  .dark {
+    --background: #111827;
+    --foreground: #f9fafb;
+    --sidebar-bg: #1A1A1A;
+    --sidebar-hover: #2D2D2D;
+    --sidebar-active: #3A3A3A;
+    --header-bg: #1f2937;
+    --card-bg: #1f2937;
+    --border: #374151;
+    --panel-bg: #111827;
+    --text-primary: #f9fafb;
+    --text-secondary: #d1d5db;
+    --text-muted: #9ca3af;
+  }
+
+  body {
+    @apply bg-[var(--background)] text-[var(--foreground)];
+    font-feature-settings: "rlig" 1, "calt" 1;
+    transition: background-color 0.3s ease, color 0.3s ease;
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply bg-primary text-white hover:bg-teal-600 px-4 py-2 rounded-lg transition-colors shadow-sm;
+  }
+
+  .btn-secondary {
+    @apply bg-secondary text-white hover:bg-cyan-700 px-4 py-2 rounded-lg transition-colors shadow-sm;
+  }
+
+  .btn-success {
+    @apply bg-success text-white hover:bg-green-600 px-4 py-2 rounded-lg transition-colors shadow-sm;
+  }
+
+  .btn-error {
+    @apply bg-error text-white hover:bg-red-600 px-4 py-2 rounded-lg transition-colors shadow-sm;
+  }
+
+  .card {
+    @apply bg-[var(--card-bg)] rounded-2xl shadow-md border border-[var(--border)] p-6 transition-all hover:shadow-lg;
+  }
+
+  .input {
+    @apply w-full px-3 py-2 border border-[var(--border)] rounded-lg focus:outline-none focus:ring-2 focus:ring-primary bg-[var(--card-bg)] text-[var(--foreground)] transition-colors;
+  }
+}
+
+@layer utilities {
+  /* 반응형 이미지 기본 스타일 */
+  img {
+    @apply max-w-full h-auto;
+  }
+
+  /* 반응형 이미지 컨테이너 */
+  .responsive-img-container {
+    @apply relative w-full overflow-hidden;
+  }
+
+  .responsive-img-container img {
+    @apply w-full h-full object-cover;
+  }
+
+  /* 이미지 종횡비 유지 */
+  .aspect-video {
+    @apply aspect-[16/9];
+  }
+
+  .aspect-square {
+    @apply aspect-[1/1];
+  }
+
+  .aspect-portrait {
+    @apply aspect-[3/4];
+  }
+
+  /* 사이드바 커스텀 스크롤바 */
+  .sidebar-scrollbar::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  .sidebar-scrollbar::-webkit-scrollbar-track {
+    background: transparent;
+    border-radius: 3px;
+  }
+
+  .sidebar-scrollbar::-webkit-scrollbar-thumb {
+    background: #2D2D2D;
+    border-radius: 3px;
+    transition: background 0.2s ease;
+  }
+
+  .sidebar-scrollbar::-webkit-scrollbar-thumb:hover {
+    background: #FF6B4A;
+  }
+
+  /* Firefox용 스크롤바 스타일 */
+  .sidebar-scrollbar {
+    scrollbar-width: thin;
+    scrollbar-color: #2D2D2D transparent;
+  }
+
+  .sidebar-scrollbar:hover {
+    scrollbar-color: #FF6B4A transparent;
+  }
+}
