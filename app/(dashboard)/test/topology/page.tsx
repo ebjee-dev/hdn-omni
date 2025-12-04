@@ -7,8 +7,9 @@ import { NetworkTopology } from '@/components/monitoring/NetworkTopology';
 import { D3Topology } from '@/components/monitoring/D3Topology';
 import { TreeTopology } from '@/components/monitoring/TreeTopology';
 import { VisTopology } from '@/components/monitoring/VisTopology';
-import { ForceGraphTopology } from '@/components/monitoring/ForceGraphTopology';
 import { ReactFlowTopology } from '@/components/monitoring/ReactFlowTopology';
+import { ThreeDTopology } from '@/components/monitoring/ThreeDTopology';
+import { IsometricTopology } from '@/components/monitoring/IsometricTopology';
 import { generateMockTopologyData } from '@/lib/mockTopologyData';
 import { TopologyViewMode } from '@/types/topology';
 
@@ -111,16 +112,22 @@ export default function TopologyPage() {
               vis.js
             </Tabs.Trigger>
             <Tabs.Trigger
-              value="force-graph"
-              className="px-6 py-3 text-sm font-medium rounded-t-lg transition-colors data-[state=active]:bg-white data-[state=active]:dark:bg-gray-800 data-[state=active]:text-blue-600 data-[state=active]:dark:text-blue-400 data-[state=active]:border-b-2 data-[state=active]:border-blue-600 text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
-            >
-              react-force-graph
-            </Tabs.Trigger>
-            <Tabs.Trigger
               value="reactflow"
               className="px-6 py-3 text-sm font-medium rounded-t-lg transition-colors data-[state=active]:bg-white data-[state=active]:dark:bg-gray-800 data-[state=active]:text-blue-600 data-[state=active]:dark:text-blue-400 data-[state=active]:border-b-2 data-[state=active]:border-blue-600 text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
             >
               ReactFlow (VxLAN/VLAN)
+            </Tabs.Trigger>
+            <Tabs.Trigger
+              value="three-d"
+              className="px-6 py-3 text-sm font-medium rounded-t-lg transition-colors data-[state=active]:bg-white data-[state=active]:dark:bg-gray-800 data-[state=active]:text-blue-600 data-[state=active]:dark:text-blue-400 data-[state=active]:border-b-2 data-[state=active]:border-blue-600 text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
+            >
+              Three.js (3D)
+            </Tabs.Trigger>
+            <Tabs.Trigger
+              value="isometric"
+              className="px-6 py-3 text-sm font-medium rounded-t-lg transition-colors data-[state=active]:bg-white data-[state=active]:dark:bg-gray-800 data-[state=active]:text-blue-600 data-[state=active]:dark:text-blue-400 data-[state=active]:border-b-2 data-[state=active]:border-blue-600 text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
+            >
+              Isometric (3D)
             </Tabs.Trigger>
           </Tabs.List>
 
@@ -180,12 +187,20 @@ export default function TopologyPage() {
             />
           </Tabs.Content>
 
-          {/* react-force-graph 탭 */}
+          {/* ReactFlow 탭 (VxLAN/VLAN 인터랙티브 에디터) */}
           <Tabs.Content
-            value="force-graph"
+            value="reactflow"
             className="flex-1 bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden"
           >
-            <ForceGraphTopology
+            <ReactFlowTopology className="h-full" />
+          </Tabs.Content>
+
+          {/* Three.js 3D 탭 */}
+          <Tabs.Content
+            value="three-d"
+            className="flex-1 bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden"
+          >
+            <ThreeDTopology
               data={mockTopologyData}
               className="h-full"
               viewMode={viewMode}
@@ -194,12 +209,18 @@ export default function TopologyPage() {
             />
           </Tabs.Content>
 
-          {/* ReactFlow 탭 (VxLAN/VLAN 인터랙티브 에디터) */}
+          {/* Isometric 3D 탭 */}
           <Tabs.Content
-            value="reactflow"
+            value="isometric"
             className="flex-1 bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden"
           >
-            <ReactFlowTopology className="h-full" />
+            <IsometricTopology
+              data={mockTopologyData}
+              className="h-full"
+              viewMode={viewMode}
+              onViewModeChange={setViewMode}
+              editable
+            />
           </Tabs.Content>
         </Tabs.Root>
       </div>

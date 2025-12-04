@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
 import * as d3 from 'd3';
-import { ZoomIn, ZoomOut, Maximize2, RefreshCw, Layers, Network, X } from 'lucide-react';
+import { ZoomIn, ZoomOut, Maximize2, RefreshCw, Layers, Network, X, Plus, Trash2, Link2, Edit3, Save } from 'lucide-react';
 import { Button } from '@/components/common';
 import { cn } from '@/lib/utils';
 import { TopologyData, NetworkNode, NetworkLink, TopologyViewMode } from '@/types/topology';
@@ -76,6 +76,15 @@ export function D3Topology({ className, data, viewMode = 'physical', onViewModeC
   const [selectedLink, setSelectedLink] = useState<D3Link | null>(null);
   const [popupPosition, setPopupPosition] = useState<{ x: number; y: number; direction: 'up' | 'down' } | null>(null);
 
+  // 에디터 상태
+  const [editMode, setEditMode] = useState<'select' | 'add-node' | 'add-link' | 'delete'>('select');
+  const [localNodes, setLocalNodes] = useState<D3Node[]>([]);
+  const [localLinks, setLocalLinks] = useState<D3Link[]>([]);
+  const [linkSourceNode, setLinkSourceNode] = useState<D3Node | null>(null);
+  const [showAddNodeDialog, setShowAddNodeDialog] = useState(false);
+  const [showEditDialog, setShowEditDialog] = useState(false);
+  const [newNodePosition, setNewNodePosition] = useState<{ x: number; y: number } | null>(null);
+
   const currentViewMode = onViewModeChange ? viewMode : internalViewMode;
 
   const handleViewModeChange = useCallback((mode: TopologyViewMode) => {
@@ -88,6 +97,10 @@ export function D3Topology({ className, data, viewMode = 'physical', onViewModeC
 
   // 데이터 변환
   const { nodes, links } = useMemo(() => {
+    if (editable && localNodes.length > 0) {
+      return { nodes: localNodes, links: localLinks };
+    }
+
     if (!data) {
       return { nodes: [], links: [] };
     }
@@ -115,7 +128,37 @@ export function D3Topology({ className, data, viewMode = 'physical', onViewModeC
     }));
 
     return { nodes: d3Nodes, links: d3Links };
-  }, [data]);
+  }, [data, editable, localNodes, localLinks]);
+
+  // 초기 로컬 데이터 설정
+  useEffect(() => {
+    if (editable && data && localNodes.length === 0) {
+      const d3Nodes: D3Node[] = data.nodes.map(node => ({
+        id: node.id,
+        label: node.label,
+        type: node.type,
+        status: node.status,
+        role: node.role,
+        vlan: node.vlan,
+        layer: node.layer,
+        ip: node.ip,
+        bandwidthLabel: node.bandwidthLabel,
+      }));
+
+      const d3Links: D3Link[] = data.links.map(link => ({
+        id: link.id,
+        source: link.source,
+        target: link.target,
+        bandwidth: link.bandwidth,
+        utilization: link.utilization,
+        status: link.status,
+        type: link.type,
+      }));
+
+      setLocalNodes(d3Nodes);
+      setLocalLinks(d3Links);
+    }
+  }, [data, editable, localNodes.length]);
 
   // 다크 모드 감지
   useEffect(() => {
@@ -176,6 +219,9 @@ export function D3Topology({ className, data, viewMode = 'physical', onViewModeC
     // 배경
     svg.style('background-color', colors.background);
 
+    // 메인 그룹 (먼저 생성)
+    const g = svg.append('g');
+
     // 줌 동작 정의
     const zoom = d3
       .zoom<SVGSVGElement, unknown>()
@@ -190,15 +236,21 @@ export function D3Topology({ className, data, viewMode = 'physical', onViewModeC
 
     svg.call(zoom);
 
-    // 배경 클릭 시 팝업 닫기
-    svg.on('click', () => {
-      setSelectedNode(null);
-      setSelectedLink(null);
-      setPopupPosition(null);
+    // 배경 클릭 이벤트
+    svg.on('click', (event) => {
+      // 에디터 모드에 따른 처리
+      if (editable && editMode === 'add-node') {
+        const [x, y] = d3.pointer(event, g.node());
+        setNewNodePosition({ x, y });
+        setShowAddNodeDialog(true);
+        event.stopPropagation();
+      } else {
+        setSelectedNode(null);
+        setSelectedLink(null);
+        setPopupPosition(null);
+        setLinkSourceNode(null);
+      }
     });
-
-    // 메인 그룹
-    const g = svg.append('g');
 
     // 딥 카피하여 원본 데이터 보존
     const nodesCopy: D3Node[] = nodes.map(n => ({ ...n }));
@@ -257,12 +309,16 @@ export function D3Topology({ className, data, viewMode = 'physical', onViewModeC
       }
     };
 
-    // 링크 그리기
+    // VxLAN 링크와 일반 링크 분리
+    const vxlanLinks = linksCopy.filter(l => l.type === 'vxlan');
+    const regularLinks = linksCopy.filter(l => l.type !== 'vxlan');
+
+    // 일반 링크 그리기 (직선)
     const link = g
       .append('g')
       .attr('class', 'links')
       .selectAll('line')
-      .data(linksCopy)
+      .data(regularLinks)
       .join('line')
       .attr('stroke', d => getLinkColor(d.status))
       .attr('stroke-width', d => {
@@ -270,14 +326,101 @@ export function D3Topology({ className, data, viewMode = 'physical', onViewModeC
         return Math.max(2, Math.min(6, d.bandwidth / 10000));
       })
       .attr('stroke-opacity', d => d.status === 'down' ? 0.4 : 0.7)
-      .attr('stroke-dasharray', d => d.status === 'down' ? '5,5' : 'none');
+      .attr('stroke-dasharray', d => {
+        if (d.status === 'down') return '5,5';
+        return 'none';
+      })
+      .style('cursor', editable && editMode === 'delete' ? 'pointer' : 'default')
+      .on('click', (event, d) => {
+        event.stopPropagation();
+        if (editable && editMode === 'delete') {
+          setLocalLinks(prev => prev.filter(l => l.id !== d.id));
+        } else {
+          setSelectedLink(d);
+          setSelectedNode(null);
+        }
+      });
+
+    // VxLAN 링크를 3D 스타일로 그리기 (곡선 + 그림자)
+    const vxlanGroup = g
+      .append('g')
+      .attr('class', 'vxlan-links');
+
+    // 그림자용 그라디언트 정의
+    const defs = svg.append('defs');
+    vxlanLinks.forEach((d, i) => {
+      const gradientId = `vxlan-gradient-${i}`;
+      const gradient = defs.append('linearGradient')
+        .attr('id', gradientId)
+        .attr('gradientUnits', 'userSpaceOnUse');
+
+      gradient.append('stop')
+        .attr('offset', '0%')
+        .attr('stop-color', getLinkColor(d.status))
+        .attr('stop-opacity', 0.2);
+
+      gradient.append('stop')
+        .attr('offset', '50%')
+        .attr('stop-color', getLinkColor(d.status))
+        .attr('stop-opacity', 0.8);
+
+      gradient.append('stop')
+        .attr('offset', '100%')
+        .attr('stop-color', getLinkColor(d.status))
+        .attr('stop-opacity', 0.2);
+    });
+
+    // VxLAN 링크 그림자 (3D 효과를 위한 하단 레이어)
+    const vxlanShadow = vxlanGroup
+      .selectAll('.vxlan-shadow')
+      .data(vxlanLinks)
+      .join('path')
+      .attr('class', 'vxlan-shadow')
+      .attr('fill', 'none')
+      .attr('stroke', d => getLinkColor(d.status))
+      .attr('stroke-width', d => {
+        if (d.status === 'down') return 4;
+        return Math.max(4, Math.min(8, d.bandwidth / 10000));
+      })
+      .attr('stroke-opacity', 0.15)
+      .attr('stroke-linecap', 'round')
+      .style('filter', 'blur(3px)');
+
+    // VxLAN 링크 메인 (곡선)
+    const vxlanLink = vxlanGroup
+      .selectAll('.vxlan-main')
+      .data(vxlanLinks)
+      .join('path')
+      .attr('class', 'vxlan-main')
+      .attr('fill', 'none')
+      .attr('stroke', (d, i) => `url(#vxlan-gradient-${i})`)
+      .attr('stroke-width', d => {
+        if (d.status === 'down') return 3;
+        return Math.max(3, Math.min(7, d.bandwidth / 10000));
+      })
+      .attr('stroke-opacity', d => d.status === 'down' ? 0.5 : 0.9)
+      .attr('stroke-dasharray', d => d.status === 'down' ? '10,5' : '12,6')
+      .attr('stroke-linecap', 'round')
+      .style('cursor', editable && editMode === 'delete' ? 'pointer' : 'default')
+      .on('click', (event, d) => {
+        event.stopPropagation();
+        if (editable && editMode === 'delete') {
+          setLocalLinks(prev => prev.filter(l => l.id !== d.id));
+        } else {
+          setSelectedLink(d);
+          setSelectedNode(null);
+        }
+      });
+
+    // 모든 링크 데이터 (일반 + VxLAN)
+    const allLinksForLabels = linksCopy;
 
     // 링크 utilization 배경
     const linkBg = g
       .append('g')
       .attr('class', 'link-labels-bg')
       .selectAll('rect')
-      .data(linksCopy)
+      .data(allLinksForLabels)
       .join('rect')
       .attr('fill', colors.textBg)
       .attr('rx', 3)
@@ -289,7 +432,7 @@ export function D3Topology({ className, data, viewMode = 'physical', onViewModeC
       .append('g')
       .attr('class', 'link-labels')
       .selectAll('text')
-      .data(linksCopy)
+      .data(allLinksForLabels)
       .join('text')
       .attr('font-size', 9)
       .attr('fill', d => {
@@ -345,7 +488,12 @@ export function D3Topology({ className, data, viewMode = 'physical', onViewModeC
       .selectAll('g')
       .data(nodesCopy)
       .join('g')
-      .style('cursor', 'pointer')
+      .style('cursor', () => {
+        if (!editable) return 'pointer';
+        if (editMode === 'delete') return 'not-allowed';
+        if (editMode === 'add-link') return 'crosshair';
+        return 'pointer';
+      })
       .call(
         d3
           .drag<SVGGElement, D3Node>()
@@ -355,7 +503,41 @@ export function D3Topology({ className, data, viewMode = 'physical', onViewModeC
       )
       .on('click', (event, d) => {
         event.stopPropagation();
-        if (containerRef.current) {
+
+        // 에디터 모드에 따른 처리
+        if (editable) {
+          if (editMode === 'delete') {
+            // 노드 삭제
+            setLocalNodes(prev => prev.filter(n => n.id !== d.id));
+            setLocalLinks(prev => prev.filter(l => {
+              const sourceId = typeof l.source === 'string' ? l.source : l.source.id;
+              const targetId = typeof l.target === 'string' ? l.target : l.target.id;
+              return sourceId !== d.id && targetId !== d.id;
+            }));
+            return;
+          } else if (editMode === 'add-link') {
+            // 링크 생성
+            if (!linkSourceNode) {
+              setLinkSourceNode(d);
+            } else if (linkSourceNode.id !== d.id) {
+              const newLink: D3Link = {
+                id: `link-${Date.now()}`,
+                source: linkSourceNode.id,
+                target: d.id,
+                bandwidth: 10000,
+                utilization: 0,
+                status: 'active',
+                type: 'vxlan',
+              };
+              setLocalLinks(prev => [...prev, newLink]);
+              setLinkSourceNode(null);
+            }
+            return;
+          }
+        }
+
+        // 일반 모드 또는 select 모드: 팝업 표시
+        if (containerRef.current && (!editable || editMode === 'select')) {
           const containerRect = containerRef.current.getBoundingClientRect();
           const popupWidth = 320;
           const popupHeight = 300;
@@ -398,6 +580,17 @@ export function D3Topology({ className, data, viewMode = 'physical', onViewModeC
       const el = d3.select(this);
       const size = getNodeSize(d);
       const iconSize = size * 2.5;
+
+      // 링크 소스 노드인 경우 하이라이트 원 추가
+      if (editable && editMode === 'add-link' && linkSourceNode && linkSourceNode.id === d.id) {
+        el.append('circle')
+          .attr('r', iconSize / 2 + 5)
+          .attr('fill', 'none')
+          .attr('stroke', '#3B82F6')
+          .attr('stroke-width', 3)
+          .attr('stroke-dasharray', '5,5')
+          .style('animation', 'pulse 1.5s ease-in-out infinite');
+      }
 
       // SVG 아이콘 이미지 추가
       const iconUrl = getNetworkIconSvg(
@@ -452,14 +645,97 @@ export function D3Topology({ className, data, viewMode = 'physical', onViewModeC
 
     // Simulation 업데이트
     simulation.on('tick', () => {
+      // 일반 링크 업데이트 (직선)
       link
         .attr('x1', (d: any) => d.source.x)
         .attr('y1', (d: any) => d.source.y)
         .attr('x2', (d: any) => d.target.x)
         .attr('y2', (d: any) => d.target.y);
 
-      const labelX = (d: any) => (d.source.x + d.target.x) / 2;
-      const labelY = (d: any) => (d.source.y + d.target.y) / 2;
+      // VxLAN 링크 경로 생성 함수 (3D 곡선 효과)
+      const createVxlanPath = (d: any, offset: number = 0) => {
+        const sx = d.source.x;
+        const sy = d.source.y;
+        const tx = d.target.x;
+        const ty = d.target.y;
+
+        // 중간점 계산
+        const mx = (sx + tx) / 2;
+        const my = (sy + ty) / 2;
+
+        // 두 점 사이의 거리
+        const dx = tx - sx;
+        const dy = ty - sy;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+
+        // 수직 벡터 계산 (곡선의 높이를 위해)
+        const perpX = -dy / dist;
+        const perpY = dx / dist;
+
+        // 곡선의 높이 (거리에 비례, 최대 80픽셀)
+        const curveHeight = Math.min(dist * 0.2, 80);
+
+        // 제어점 (중간점에서 수직 방향으로 이동)
+        const cx = mx + perpX * curveHeight;
+        const cy = my + perpY * curveHeight + offset;
+
+        // Quadratic Bezier curve
+        return `M ${sx},${sy} Q ${cx},${cy} ${tx},${ty}`;
+      };
+
+      // VxLAN 그림자 업데이트
+      vxlanShadow.attr('d', (d: any) => createVxlanPath(d, 4));
+
+      // VxLAN 메인 링크 업데이트
+      vxlanLink.attr('d', (d: any) => createVxlanPath(d, 0));
+
+      // 그라디언트 좌표 업데이트
+      vxlanLinks.forEach((d: any, i: number) => {
+        const gradient = svg.select(`#vxlan-gradient-${i}`);
+        gradient
+          .attr('x1', d.source.x)
+          .attr('y1', d.source.y)
+          .attr('x2', d.target.x)
+          .attr('y2', d.target.y);
+      });
+
+      // 라벨 위치 계산 함수
+      const labelX = (d: any) => {
+        if (d.type === 'vxlan') {
+          // VxLAN의 경우 곡선 중간점 계산
+          const sx = d.source.x;
+          const tx = d.target.x;
+          const sy = d.source.y;
+          const ty = d.target.y;
+          const mx = (sx + tx) / 2;
+          const my = (sy + ty) / 2;
+          const dx = tx - sx;
+          const dy = ty - sy;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          const perpX = -dy / dist;
+          const curveHeight = Math.min(dist * 0.2, 80);
+          return mx + perpX * curveHeight;
+        }
+        return (d.source.x + d.target.x) / 2;
+      };
+
+      const labelY = (d: any) => {
+        if (d.type === 'vxlan') {
+          const sx = d.source.x;
+          const tx = d.target.x;
+          const sy = d.source.y;
+          const ty = d.target.y;
+          const mx = (sx + tx) / 2;
+          const my = (sy + ty) / 2;
+          const dx = tx - sx;
+          const dy = ty - sy;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          const perpY = dx / dist;
+          const curveHeight = Math.min(dist * 0.2, 80);
+          return my + perpY * curveHeight;
+        }
+        return (d.source.y + d.target.y) / 2;
+      };
 
       linkLabel
         .attr('x', labelX)
@@ -506,7 +782,7 @@ export function D3Topology({ className, data, viewMode = 'physical', onViewModeC
     return () => {
       simulation.stop();
     };
-  }, [isDarkMode, nodes, links, currentViewMode]);
+  }, [isDarkMode, nodes, links, currentViewMode, editable, editMode, linkSourceNode]);
 
   // 줌 컨트롤
   const handleZoomIn = () => {
@@ -538,6 +814,45 @@ export function D3Topology({ className, data, viewMode = 'physical', onViewModeC
       simulationRef.current.alpha(1).restart();
     }
     handleFit();
+  };
+
+  // 노드 추가 핸들러
+  const handleAddNode = (nodeData: Partial<D3Node>) => {
+    if (!newNodePosition) return;
+
+    const newNode: D3Node = {
+      id: `node-${Date.now()}`,
+      label: nodeData.label || 'New Node',
+      type: nodeData.type || 'switch',
+      status: nodeData.status || 'active',
+      vlan: nodeData.vlan,
+      layer: nodeData.layer || 2,
+      ip: nodeData.ip,
+      role: nodeData.role,
+      x: newNodePosition.x,
+      y: newNodePosition.y,
+      fx: currentViewMode === 'physical' ? newNodePosition.x : null,
+      fy: currentViewMode === 'physical' ? newNodePosition.y : null,
+    };
+
+    setLocalNodes(prev => [...prev, newNode]);
+    setShowAddNodeDialog(false);
+    setNewNodePosition(null);
+    setEditMode('select');
+  };
+
+  // 노드 편집 핸들러
+  const handleEditNode = (nodeData: Partial<D3Node>) => {
+    if (!selectedNode) return;
+
+    setLocalNodes(prev => prev.map(n =>
+      n.id === selectedNode.id
+        ? { ...n, ...nodeData }
+        : n
+    ));
+
+    setShowEditDialog(false);
+    setSelectedNode(null);
   };
 
   return (
@@ -579,6 +894,48 @@ export function D3Topology({ className, data, viewMode = 'physical', onViewModeC
             <Network className="w-4 h-4" />
           </Button>
         </div>
+
+        {/* 에디터 도구 (editable이 true일 때만) */}
+        {editable && (
+          <div className="bg-white dark:bg-gray-800 rounded-lg shadow-lg p-2 flex flex-col gap-1 border border-gray-200 dark:border-gray-700">
+            <Button
+              variant="icon"
+              onClick={() => setEditMode(editMode === 'add-node' ? 'select' : 'add-node')}
+              title="노드 추가"
+              className={editMode === 'add-node' ? 'bg-green-100 dark:bg-green-900' : ''}
+            >
+              <Plus className="w-4 h-4" />
+            </Button>
+            <Button
+              variant="icon"
+              onClick={() => setEditMode(editMode === 'add-link' ? 'select' : 'add-link')}
+              title="링크 추가"
+              className={editMode === 'add-link' ? 'bg-blue-100 dark:bg-blue-900' : ''}
+            >
+              <Link2 className="w-4 h-4" />
+            </Button>
+            <Button
+              variant="icon"
+              onClick={() => {
+                if (selectedNode) {
+                  setShowEditDialog(true);
+                }
+              }}
+              title="노드 편집"
+              disabled={!selectedNode}
+            >
+              <Edit3 className="w-4 h-4" />
+            </Button>
+            <Button
+              variant="icon"
+              onClick={() => setEditMode(editMode === 'delete' ? 'select' : 'delete')}
+              title="삭제 모드"
+              className={editMode === 'delete' ? 'bg-red-100 dark:bg-red-900' : ''}
+            >
+              <Trash2 className="w-4 h-4" />
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* 범례 */}
@@ -652,9 +1009,42 @@ export function D3Topology({ className, data, viewMode = 'physical', onViewModeC
               <div className="w-6 h-0.5 border-t-2 border-dashed" style={{ borderColor: STATUS_COLORS.error }} />
               <span className="text-xs text-gray-600 dark:text-gray-300">다운</span>
             </div>
+            <div className="flex items-center gap-2">
+              <svg width="24" height="12" className="flex-shrink-0">
+                <path
+                  d="M 0,6 Q 12,0 24,6"
+                  fill="none"
+                  stroke={STATUS_COLORS.active}
+                  strokeWidth="2"
+                  strokeDasharray="6,3"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M 0,6 Q 12,0 24,6"
+                  fill="none"
+                  stroke={STATUS_COLORS.active}
+                  strokeWidth="3"
+                  strokeOpacity="0.15"
+                  strokeLinecap="round"
+                  style={{ filter: 'blur(2px)' }}
+                />
+              </svg>
+              <span className="text-xs text-gray-600 dark:text-gray-300">VxLAN (3D)</span>
+            </div>
           </div>
         </div>
       </div>
+
+      {/* 에디터 모드 안내 */}
+      {editable && editMode !== 'select' && (
+        <div className="absolute bottom-4 left-1/2 transform -translate-x-1/2 z-10 bg-white dark:bg-gray-800 rounded-lg shadow-lg px-4 py-2 border border-gray-200 dark:border-gray-700">
+          <div className="text-sm font-medium text-gray-900 dark:text-white">
+            {editMode === 'add-node' && '클릭하여 노드를 추가하세요'}
+            {editMode === 'add-link' && (linkSourceNode ? '대상 노드를 선택하세요' : '시작 노드를 선택하세요')}
+            {editMode === 'delete' && '삭제할 노드 또는 링크를 클릭하세요'}
+          </div>
+        </div>
+      )}
 
       {/* 데이터 없음 표시 */}
       {nodes.length === 0 && (
@@ -805,8 +1195,212 @@ export function D3Topology({ className, data, viewMode = 'physical', onViewModeC
       <svg
         ref={svgRef}
         className="w-full h-full"
-        style={{ cursor: 'grab' }}
+        style={{
+          cursor: editable && editMode === 'add-node' ? 'crosshair' : 'grab'
+        }}
       />
+
+      {/* 노드 추가 다이얼로그 */}
+      {showAddNodeDialog && (
+        <NodeEditDialog
+          title="노드 추가"
+          onSave={handleAddNode}
+          onCancel={() => {
+            setShowAddNodeDialog(false);
+            setNewNodePosition(null);
+            setEditMode('select');
+          }}
+        />
+      )}
+
+      {/* 노드 편집 다이얼로그 */}
+      {showEditDialog && selectedNode && (
+        <NodeEditDialog
+          title="노드 편집"
+          initialData={selectedNode}
+          onSave={handleEditNode}
+          onCancel={() => {
+            setShowEditDialog(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+// 노드 편집/추가 다이얼로그 컴포넌트
+interface NodeEditDialogProps {
+  title: string;
+  initialData?: Partial<D3Node>;
+  onSave: (data: Partial<D3Node>) => void;
+  onCancel: () => void;
+}
+
+function NodeEditDialog({ title, initialData, onSave, onCancel }: NodeEditDialogProps) {
+  const [formData, setFormData] = useState<Partial<D3Node>>({
+    label: initialData?.label || '',
+    type: initialData?.type || 'switch',
+    status: initialData?.status || 'active',
+    vlan: initialData?.vlan,
+    layer: initialData?.layer || 2,
+    ip: initialData?.ip || '',
+    role: initialData?.role,
+  });
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onSave(formData);
+  };
+
+  return (
+    <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/50">
+      <div className="bg-white dark:bg-gray-800 rounded-xl shadow-2xl border border-gray-200 dark:border-gray-700 w-full max-w-md max-h-[80vh] overflow-y-auto">
+        <form onSubmit={handleSubmit}>
+          {/* 헤더 */}
+          <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+            <h3 className="text-lg font-semibold text-gray-900 dark:text-white">{title}</h3>
+            <button
+              type="button"
+              onClick={onCancel}
+              className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+            >
+              <X className="w-5 h-5 text-gray-500 dark:text-gray-400" />
+            </button>
+          </div>
+
+          {/* 본문 */}
+          <div className="px-6 py-4 space-y-4">
+            {/* 레이블 */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                레이블 *
+              </label>
+              <input
+                type="text"
+                value={formData.label}
+                onChange={(e) => setFormData({ ...formData, label: e.target.value })}
+                required
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
+                placeholder="노드 이름"
+              />
+            </div>
+
+            {/* 타입 */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                타입 *
+              </label>
+              <select
+                value={formData.type}
+                onChange={(e) => setFormData({ ...formData, type: e.target.value as NetworkNode['type'] })}
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
+              >
+                <option value="switch">Switch</option>
+                <option value="router">Router</option>
+                <option value="host">Host</option>
+                <option value="controller">Controller</option>
+                <option value="group">Group</option>
+              </select>
+            </div>
+
+            {/* 역할 */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                역할
+              </label>
+              <select
+                value={formData.role || ''}
+                onChange={(e) => setFormData({ ...formData, role: e.target.value || undefined })}
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
+              >
+                <option value="">없음</option>
+                <option value="spine">Spine</option>
+                <option value="leaf">Leaf</option>
+              </select>
+            </div>
+
+            {/* 상태 */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                상태 *
+              </label>
+              <select
+                value={formData.status}
+                onChange={(e) => setFormData({ ...formData, status: e.target.value as NetworkNode['status'] })}
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
+              >
+                <option value="active">Active</option>
+                <option value="warning">Warning</option>
+                <option value="error">Error</option>
+                <option value="inactive">Inactive</option>
+              </select>
+            </div>
+
+            {/* VLAN */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                VLAN
+              </label>
+              <input
+                type="number"
+                value={formData.vlan || ''}
+                onChange={(e) => setFormData({ ...formData, vlan: e.target.value ? parseInt(e.target.value) : undefined })}
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
+                placeholder="예: 100"
+                min="1"
+                max="4094"
+              />
+            </div>
+
+            {/* IP 주소 */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                IP 주소
+              </label>
+              <input
+                type="text"
+                value={formData.ip || ''}
+                onChange={(e) => setFormData({ ...formData, ip: e.target.value })}
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
+                placeholder="예: 192.168.1.1"
+              />
+            </div>
+
+            {/* 계층 */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                계층
+              </label>
+              <input
+                type="number"
+                value={formData.layer || 2}
+                onChange={(e) => setFormData({ ...formData, layer: parseInt(e.target.value) })}
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
+                min="1"
+                max="4"
+              />
+            </div>
+          </div>
+
+          {/* 푸터 */}
+          <div className="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
+            >
+              취소
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors flex items-center gap-2"
+            >
+              <Save className="w-4 h-4" />
+              저장
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   );
 }

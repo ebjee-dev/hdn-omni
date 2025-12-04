@@ -90,6 +90,7 @@ const navigation: NavigationItem[] = [
     icon: TestTube,
     children: [
       { name: '토폴로지', href: '/test/topology', icon: Workflow },
+      { name: '토폴로지 최수종', href: '/test/topology-choisujong', icon: Workflow },
     ],
   },
   {
